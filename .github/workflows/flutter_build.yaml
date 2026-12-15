@@ -102,6 +102,18 @@ jobs:
           echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
           echo "Found APK at: $APK_PATH"
 
+      - name: Send APK to Telegram
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ github.event.inputs.userId }}
+          APK_PATH: ${{ env.APK_PATH }}
+          CAPTION: "Build APK selesai! 🚀"
+        run: |
+          pip install --quiet telethon
+          python3 .github/workflows/send_apk.py
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
