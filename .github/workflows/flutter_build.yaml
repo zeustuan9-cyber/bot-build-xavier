@@ -25,15 +25,14 @@ jobs:
         with:
           distribution: 'zulu'
           java-version: '17'
+          cache: 'gradle'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.38.0'
           channel: 'stable'
-          # Disamain PERSIS dengan versi yang dipakai installer VPS
-          # (lihat worker/installer.js -> flutter_linux_3.38.0-stable.tar.xz)
-          # biar hasil build di GitHub Actions konsisten sama VPS.
+          cache: true
 
       - name: Prepare Project
         env:
@@ -43,11 +42,10 @@ jobs:
           echo '${{ github.event.inputs.payload }}' > payload.json
           cat payload.json
 
-          # Bot bisa kirim salah satu dari 2 field ini tergantung mode upload
           ASSET_URL=$(jq -r '.zipAssetUrl // .url // empty' payload.json)
 
           if [ -z "$ASSET_URL" ]; then
-            echo "::error::Tidak ada zipAssetUrl atau url di payload. Isi payload:"
+            echo "::error::Tidak ada zipAssetUrl atau url di payload."
             cat payload.json
             exit 1
           fi
@@ -58,24 +56,23 @@ jobs:
           mkdir -p project
 
           if [[ "$ASSET_URL" == *"api.github.com"* ]]; then
-            # GitHub Release asset API url -> perlu auth header + Accept octet-stream
-            curl -fL \
+            curl -fL --retry 3 --retry-delay 2 \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/octet-stream" \
               -o project.zip \
               "$ASSET_URL"
           else
-            # Public URL biasa
-            curl -fL -o project.zip "$ASSET_URL"
+            curl -fL --retry 3 --retry-delay 2 -o project.zip "$ASSET_URL" \
+              || curl -fL --retry 3 --retry-delay 2 \
+                   -H "Authorization: Bearer ${GH_TOKEN}" \
+                   -o project.zip "$ASSET_URL"
           fi
 
           unzip -q project.zip -d project
 
-          # Beberapa ZIP punya folder pembungkus tambahan (mis: project/myapp/pubspec.yaml)
-          # Auto-detect lokasi pubspec.yaml biar gak salah cd
           PUBSPEC=$(find project -maxdepth 5 -type f -name pubspec.yaml | head -n 1)
           if [ -z "$PUBSPEC" ]; then
-            echo "::error::pubspec.yaml tidak ditemukan di dalam ZIP. Pastikan ini project Flutter yang valid."
+            echo "::error::pubspec.yaml tidak ditemukan di dalam ZIP."
             find project -maxdepth 3
             exit 1
           fi
@@ -88,16 +85,18 @@ jobs:
         run: |
           set -e
           cd "$PROJECT_ROOT"
-          flutter clean
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --target-platform android-arm64
 
       - name: Locate APK
         run: |
           set -e
           APK_PATH=$(find "$PROJECT_ROOT" -type f -name "app-release.apk" -path "*/flutter-apk/*" | head -n 1)
           if [ -z "$APK_PATH" ]; then
-            echo "::error::app-release.apk tidak ditemukan setelah build."
+            APK_PATH=$(find "$PROJECT_ROOT" -type f -name "*.apk" -path "*/flutter-apk/*" | head -n 1)
+          fi
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::APK tidak ditemukan setelah build."
             find "$PROJECT_ROOT/build" -maxdepth 5 2>/dev/null || true
             exit 1
           fi
@@ -109,3 +108,5 @@ jobs:
         with:
           name: apk-${{ github.event.inputs.jobId }}
           path: ${{ env.APK_PATH }}
+          compression-level: 0
+          if-no-files-found: error
